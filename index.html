@@ -4,25 +4,25 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Portal del Agente</title>
+
+  <!-- Google Identity Services (en el origen autorizado de GitHub Pages) -->
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+
   <style>
-    /* Eliminar márgenes y desplazamientos por defecto */
     html, body {
       margin: 0;
       padding: 0;
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background-color: #0f172a; /* Fondo oscuro moderno mientras carga */
+      background-color: #0f172a;
       font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
     }
 
-    /* Contenedor de la pantalla de carga */
+    /* Pantalla de carga */
     #loader {
       position: fixed;
-      top: 0;
-      left: 0;
-      width: 100%;
-      height: 100%;
+      inset: 0;
       background-color: #0f172a;
       color: #ffffff;
       display: flex;
@@ -30,17 +30,16 @@
       justify-content: center;
       align-items: center;
       z-index: 9999;
-      transition: opacity 0.5s ease, visibility 0.5s ease;
+      transition: opacity 0.4s ease, visibility 0.4s ease;
       text-align: center;
       padding: 20px;
       box-sizing: border-box;
     }
 
-    /* Spinner / Indicador de carga */
     .spinner {
       width: 48px;
       height: 48px;
-      border: 4px solid rgba(255, 255, 255, 0.1);
+      border: 4px solid rgba(255, 255, 255, 0.12);
       border-left-color: #38bdf8;
       border-radius: 50%;
       animation: spin 1s linear infinite;
@@ -48,8 +47,7 @@
     }
 
     @keyframes spin {
-      0% { transform: rotate(0deg); }
-      100% { transform: rotate(360deg); }
+      to { transform: rotate(360deg); }
     }
 
     .loader-title {
@@ -62,13 +60,60 @@
 
     .loader-subtitle {
       font-size: 0.75rem;
-      font-weight: 400;
       letter-spacing: 1.2px;
       color: #94a3b8;
       text-transform: uppercase;
     }
 
-    /* Ocupar todo el espacio disponible */
+    /* Overlay de login con Google */
+    #auth-overlay {
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(circle at top, #1e293b 0%, #0f172a 70%);
+      display: none; /* Se muestra cuando termina la carga inicial */
+      justify-content: center;
+      align-items: center;
+      z-index: 9990;
+      padding: 20px;
+      box-sizing: border-box;
+    }
+
+    .auth-card {
+      width: 100%;
+      max-width: 380px;
+      background: #ffffff;
+      color: #0f172a;
+      border-radius: 14px;
+      padding: 28px 24px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      text-align: center;
+    }
+
+    .auth-card h1 {
+      margin: 0 0 6px;
+      font-size: 1.35rem;
+    }
+
+    .auth-card p {
+      margin: 0 0 20px;
+      font-size: 0.85rem;
+      color: #475569;
+    }
+
+    #gsi-btn {
+      display: flex;
+      justify-content: center;
+      min-height: 44px;
+    }
+
+    .auth-status {
+      margin-top: 14px;
+      font-size: 0.8rem;
+      color: #64748b;
+      min-height: 18px;
+    }
+
+    /* Iframe del portal */
     iframe {
       width: 100%;
       height: 100%;
@@ -79,35 +124,126 @@
 </head>
 <body>
 
-  <!-- Pantalla de Carga -->
+  <!-- Pantalla de carga -->
   <div id="loader">
     <div class="spinner"></div>
     <div class="loader-title">Cargando el Portal del Agente...</div>
     <div class="loader-subtitle">DIRECCIÓN DE LIQUIDACIÓN Y CONTROL DE HABERES</div>
   </div>
 
-  <!-- Iframe con evento onload -->
-  <iframe 
+  <!-- Overlay de inicio de sesión -->
+  <div id="auth-overlay">
+    <div class="auth-card">
+      <h1>Portal del Agente</h1>
+      <p>Iniciá sesión con tu cuenta de Google para continuar</p>
+      <div id="gsi-btn"></div>
+      <div id="auth-status" class="auth-status"></div>
+    </div>
+  </div>
+
+  <!-- Web App de Google Apps Script -->
+  <iframe
     id="portal-iframe"
     src="https://script.google.com/macros/s/AKfycbwFF2CDTjPZbsWtfqNBVftlZ6oH85nR8yotb7ZQM4aELiriA9ugAs_RL8TzUN0K8jC8/exec"
     allow="geolocation; microphone; camera; clipboard-write; encrypted-media"
-    loading="lazy"
-    onload="ocultarLoader()">
+    onload="onIframeLoad()">
   </iframe>
 
   <script>
+    const CLIENT_ID = '650912947479-fg40s9tfcv0p8j9kqeafiiqdccqhnn9o.apps.googleusercontent.com';
+    const IFRAME_TARGET_ORIGIN = 'https://script.google.com';
+
+    let iframeLoaded = false;
+    let pendingCredential = null;
+    let gsiInitialized = false;
+
     function ocultarLoader() {
       const loader = document.getElementById('loader');
-      // Transición de desvanecimiento
+      if (!loader || loader.dataset.hidden === '1') return;
+      loader.dataset.hidden = '1';
       loader.style.opacity = '0';
       loader.style.visibility = 'hidden';
-      
-      // Remover completamente del DOM tras la animación
       setTimeout(() => {
         loader.style.display = 'none';
-      }, 500);
+      }, 400);
     }
-  </script>
 
+    function onIframeLoad() {
+      iframeLoaded = true;
+      ocultarLoader();
+
+      if (!pendingCredential) {
+        document.getElementById('auth-overlay').style.display = 'flex';
+      } else {
+        enviarCredencialAlIframe(pendingCredential);
+      }
+    }
+
+    function enviarCredencialAlIframe(credential) {
+      const iframe = document.getElementById('portal-iframe');
+      if (!iframe || !iframe.contentWindow) return;
+
+      iframe.contentWindow.postMessage(
+        { type: 'GSI_CREDENTIAL', credential },
+        IFRAME_TARGET_ORIGIN
+      );
+    }
+
+    function handleCredentialResponse(response) {
+      const credential = response && response.credential;
+      if (!credential) return;
+
+      pendingCredential = credential;
+      document.getElementById('auth-status').textContent = 'Validando sesión...';
+
+      if (iframeLoaded) {
+        enviarCredencialAlIframe(credential);
+      }
+    }
+
+    function initGoogleSignIn() {
+      if (gsiInitialized) return;
+      if (!window.google || !google.accounts || !google.accounts.id) return;
+
+      gsiInitialized = true;
+      google.accounts.id.initialize({
+        client_id: CLIENT_ID,
+        callback: handleCredentialResponse
+      });
+
+      google.accounts.id.renderButton(
+        document.getElementById('gsi-btn'),
+        {
+          theme: 'filled_blue',
+          size: 'large',
+          text: 'signin_with',
+          shape: 'rectangular',
+          width: 300
+        }
+      );
+    }
+
+    // Escuchar confirmación desde el HTML interno de Apps Script
+    window.addEventListener('message', (event) => {
+      const data = event.data;
+      if (!data || typeof data !== 'object') return;
+
+      if (data.type === 'GSI_AUTH_OK') {
+        pendingCredential = null;
+        document.getElementById('auth-overlay').style.display = 'none';
+      } else if (data.type === 'GSI_AUTH_ERROR') {
+        pendingCredential = null;
+        document.getElementById('auth-overlay').style.display = 'flex';
+        document.getElementById('auth-status').textContent =
+          data.message || 'No se pudo validar la cuenta.';
+      }
+    });
+
+    // Reintento breve por si gsi/client tarda en terminar de cargar
+    const gsiTimer = setInterval(() => {
+      initGoogleSignIn();
+      if (gsiInitialized) clearInterval(gsiTimer);
+    }, 200);
+  </script>
 </body>
 </html>
